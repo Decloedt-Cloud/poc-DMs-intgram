@@ -39,3 +39,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+!.env.example
+
+
+# POC : base SQLite locale
+/data/
+
+
+# Sauvegardes locales de la base (contiennent des données)
+/backups/
