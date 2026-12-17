@@ -1,244 +1,181 @@
-# Messaging ID Finder
+# Wayo Ads · Invitations par téléphone
 
-Application Next.js (App Router, TypeScript, Tailwind) qui utilise uniquement les
-API officielles de Meta pour :
+Outil local pour préparer des invitations Instagram et les envoyer **à la main**, depuis un téléphone branché en USB.
+Le PC prépare la file et suit les statuts ; le téléphone affiche un créateur à la fois. L'envoi est toujours fait par l'opérateur dans Instagram.
 
-- connecter un compte Instagram professionnel via Facebook Login for Business ;
-- rechercher le `messaging_id` d'un créateur (Instagram Creator Marketplace) ;
-- envoyer un message privé de partenariat, avec confirmation et historique ;
-- lister les conversations de partenariat et leurs messages (après validation de l'app).
+## Fonctionnement
 
-L'interface est disponible en français et en anglais (bouton FR / EN en haut de page).
+- **Ordinateur (`/`)** : ajout unitaire ou par lot (un créateur par ligne, format `nom` ou `nom | détail`), modèle avec `{{username}}` et `{{detail}}`, aperçu et édition par créateur, file actualisée toutes les 2 s, envoyés aujourd'hui, taux de réponse, export CSV et annulation de la dernière action.
+- **Téléphone (`/telephone`)** : un créateur à la fois. « Copier et ouvrir Instagram » copie d'abord le message ; seulement si la copie réussit, la page passe en « Ouvert sur le téléphone » et ouvre `https://ig.me/m/{username}`. Si la copie échoue, Instagram n'est pas ouvert : le texte est sélectionné et vous appuyez sur Ctrl+C.
+- Après retour sur la page, trois choix : **Oui, envoyé**, **Passer**, **Injoignable**. Rien ne s'ouvre automatiquement.
+- Progression d'une invitation : `Prêt → Ouvert sur le téléphone → Envoyé → A répondu`. Les statuts `Passé`, `Injoignable` et `Ne pas contacter` sortent la ligne du parcours.
 
-> **For the Meta reviewer:** see [App Review notes (English)](#app-review-notes-english).
+## Règles appliquées côté serveur
 
-## ⚠️ Usage localhost uniquement
+- Nom normalisé : `nom`, `@nom` ou URL `instagram.com/nom` → minuscules, validé par `^[a-z0-9._]{1,30}$`.
+- Refus avec raison : nom invalide, message vide, message trop long (1000 octets), salutation seule, doublon déjà dans la file, créateur contacté depuis moins de 30 jours, créateur `opted_out`.
+- Un `opted_out` retire le créateur de toutes ses lignes : il n'est plus proposé sur le téléphone.
+- Chaque action est journalisée : « Annuler la dernière action » rétablit l'état précédent (un opt-out est annulé d'un seul coup).
 
-L'application n'a **pas d'authentification utilisateur**. Elle est prévue pour
-tourner sur `localhost` uniquement. Ne l'exposez pas sur Internet ni sur un réseau
-partagé : n'importe qui pourrait déclencher des envois avec le compte connecté.
+## Lancer
 
-Les tokens et le secret d'application ne sont lus que côté serveur. Ils ne sont
-jamais envoyés au navigateur, jamais journalisés et jamais renvoyés dans les réponses.
-
-Ce qui n'est **pas** fait : pas de scraping, pas d'automatisation de navigateur,
-pas de cookies ni de mot de passe Instagram, pas d'API non officielle.
-
-## Installation
+Prérequis : Node.js, `adb` (Android platform-tools) dans le PATH, débogage USB activé sur le téléphone.
 
 ```bash
 npm install
-cp .env.example .env.local   # sous Windows : copy .env.example .env.local
+npm run phone
 ```
 
-## Configuration Meta (à faire une fois)
+`npm run phone` vérifie qu'`adb` est présent, qu'un seul téléphone est connecté et autorisé, exécute `adb reverse tcp:4000 tcp:4000`, puis lance le serveur sur `127.0.0.1:4000`. Ouvrez ensuite `http://localhost:4000/telephone` sur le téléphone.
 
-1. **Application** : notez `META_APP_ID` et `META_APP_SECRET` (Paramètres de l'application).
-2. **Permissions** : en mode `scope` (`META_LOGIN_MODE=scope`, recommandé), l'application demande directement les permissions suivantes : `instagram_creator_marketplace_messaging`, `instagram_creator_marketplace_discovery`, `instagram_basic`, `pages_show_list`, `pages_read_user_content`, `pages_manage_metadata`, `business_management`. Aucune configuration n'est nécessaire. En mode `config` (`META_LOGIN_MODE=config`), créez une configuration Facebook Login for Business et copiez son identifiant dans `META_LOGIN_CONFIG_ID`.
-3. **URI de redirection OAuth** : ajoutez exactement
-   `http://localhost:4000/api/auth/facebook/callback` dans les paramètres de
-   Facebook Login (URI de redirection OAuth valides).
-4. **Compte** : la Page Facebook doit être liée à un compte Instagram professionnel.
+Messages d'erreur couverts : `adb` absent, aucun appareil, plusieurs appareils, téléphone non autorisé, téléphone hors ligne.
+
+Sans téléphone : `npm run dev` lance seulement le serveur sur `127.0.0.1:4000`.
+
+## Données (SQLite `data/poc.db`)
+
+- Table `invitations` : `id`, `campaign`, `username`, `message`, `status`, `opened_at`, `sent_at`, `replied_at`, `note`, `error_message`, `created_at`.
+- Table `invitation_events` : journal des actions, base de « Annuler la dernière action ».
+
+### Migration depuis l'ancienne version Meta
+
+Au premier démarrage, la base est migrée sans perte :
+
+- L'ancienne table `invitations` (avec `messaging_id`) est renommée en `legacy_invitations`.
+- L'historique `dm_history`, `manual_dm` et `outreach_attempts` est renommé en `legacy_*`.
+- Les tables contenant des tokens (`connection`, `pending_connections`) et `inbound_signals` sont supprimées.
+- La migration est idempotente.
+
+Une copie de la base avant migration est conservée hors dépôt dans `backups/` (ignoré par Git). Le commit `poc-api-meta` contient l'état Meta complet.
 
 ## Variables d'environnement
 
-Renseignez `.env.local` (ignoré par Git) :
+Aucune. Les variables `META_*` de l'ancienne intégration ne sont plus lues. Supprimez-les de `.env.local` : `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_VERSION`, `META_LOGIN_CONFIG_ID`, `META_LOGIN_MODE`, `META_SANDBOX`, `META_TOKEN_ENCRYPTION_KEY`.
 
-| Variable | Rôle |
+## Ce qui n'est pas fait
+
+- **Aucun envoi automatique.** `lib/phone-driver.ts` définit l'interface `PhoneDriver` avec un stub qui renvoie `not_implemented`. L'automatisation de l'application Instagram sur le téléphone (commandes `adb shell input` ou pilotage d'interface) n'est pas implémentée dans ce projet.
+- Pas d'API Meta, pas de webhook, pas de cookies ni de mot de passe Instagram.
+
+## Scripts
+
+| Commande | Rôle |
 | --- | --- |
-| `META_APP_ID` | Identifiant de l'application Meta (Facebook Login) |
-| `META_APP_SECRET` | Secret de l'application (sert à `appsecret_proof` et à l'échange de code) |
-| `META_GRAPH_VERSION` | Version de l'API Graph, par exemple `v25.0` |
-| `META_LOGIN_MODE` | `scope` (permissions demandées directement, recommandé) ou `config` (configuration Facebook Login for Business). `config` par défaut si absent |
-| `META_LOGIN_CONFIG_ID` | Identifiant de la configuration Facebook Login for Business. Obligatoire uniquement en mode `config` |
-| `META_TOKEN_ENCRYPTION_KEY` | Clé de 32 octets en base64 qui chiffre le token de Page en base SQLite |
-| `META_SANDBOX` | `true` : mode test (badge « Mode test », liste des testeurs). `false` : recherche par username |
+| `npm run phone` | Diagnostic adb, tunnel USB, serveur sur 127.0.0.1:4000 |
+| `npm run dev` | Serveur de développement sur 127.0.0.1:4000 |
+| `npm run build` / `npm start` | Build de production et démarrage |
+| `npm test` | Tests (Vitest) |
+| `npm run lint` | ESLint |
+| `npm run cold-dm` | Worker d'envoi automatique de cold DMs (`scripts/cold-dm-worker.ts`) |
 
-Il n'y a plus de `META_PAGE_ACCESS_TOKEN`, `META_IG_USER_ID` ni `META_PAGE_ID` :
-le compte utilisé vient de la connexion. Si une variable manque, l'interface
-indique son nom, jamais sa valeur.
+## Envoi automatique — worker cold DM
 
-Générer la clé de chiffrement :
+Un worker isolé (`scripts/cold-dm-worker.ts`, pilotable avec `npm run cold-dm`) automatise les envois de DM autour de la base SQLite existante (`invitations` et `invitation_events`), sans toucher à l'application Next.js ni aux tests existants.
 
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-```
+### Principe
 
-> Changer `META_TOKEN_ENCRYPTION_KEY` rend illisible le token déjà enregistré :
-> reconnectez Instagram ensuite.
+À chaque exécution, le worker sélectionne uniquement les invitations éligibles :
 
-## Connexion du compte (« Connecter Instagram »)
+- statut `ready`
+- username normalisé (`^[a-z0-9._]{1,30}$`) et absent des lignes `opted_out`
+- créateur non contacté (`sent` / `replied`) dans les 30 derniers jours
+- message non vide, non réduit à une simple salutation et de longueur valide
 
-1. Cliquez sur **Connecter Instagram** : redirection vers Facebook Login.
-2. Meta renvoie sur l'application avec un `code`. Le serveur vérifie le paramètre
-   `state` (cookie HttpOnly), échange le code contre un token utilisateur, puis le
-   convertit en token longue durée.
-3. Les Pages gérées sont listées avec leur compte Instagram lié. Vous choisissez la Page.
-4. Le token de cette Page est chiffré (AES-256-GCM) et stocké dans SQLite
-   (`data/poc.db`). Le navigateur ne reçoit que le nom de la Page et le nom du compte Instagram.
-5. **Déconnecter** supprime le token stocké.
+Puis, pour chaque invitation sélectionnée :
 
-## Mode test et mode normal
+1. le statut passe à `opened` (`opened_at` renseigné) et l'action est journalisée dans `invitation_events` ;
+2. l'exécuteur configuré est appelé avec `{ id, username, message, campaign }` ;
+3. succès → le statut passe à `sent` (`sent_at` renseigné, `error_message = NULL`) et l'action est journalisée ;
+4. échec ou compte injoignable → le statut passe à `unreachable` (ou `skipped`), `error_message` est renseigné et l'action est journalisée, afin que le bouton « Annuler la dernière action » reste fonctionnel.
 
-- `META_SANDBOX=true` : badge « Mode test ». La recherche liste les testeurs
-  (sans username) puis filtre côté serveur par correspondance exacte, insensible à la casse.
-  Les conversations et messages ne sont pas disponibles en mode test.
-- `META_SANDBOX=false` : recherche directe par username, sans badge.
+Toutes les transitions passent par `store.transition`, donc l'annulation de la dernière action reste cohérente après une exécution du worker.
 
-## Lancement
+### Garde-fous d'exécution
 
-```bash
-npm run dev      # développement, http://localhost:4000
-npm run build    # build de production
-npm start        # serveur de production, http://localhost:4000
-npm run worker   # envois de la campagne (processus séparé, voir plus bas)
-```
+- `--limit N` : nombre maximum d'invitations traitées par exécution (défaut : 50).
+- `--delay N` : pause en secondes entre deux traitements.
+- `--dry-run` : simule la sélection et les transitions sans modifier la base ni appeler l'exécuteur.
+- Arrêt immédiat de la boucle si l'exécuteur signale un blocage (`code: "blocked"`), lève une exception ou crash.
 
-## Tests et qualité
+### Lancer
 
-```bash
-npm test         # tests Vitest, fetch simulé : aucun appel réel à Meta
-npm run lint     # ESLint
-```
+1. Simulation (rien n'est envoyé, base non modifiée) :
+   ```bash
+   npm run cold-dm -- --dry-run --limit 20
+   ```
+2. Avec un exécuteur externe (ex. `scripts/dm-runner.js` recevant le JSON sur stdin et répondant `{ "ok": true }` ou `{ "ok": false, "code": "...", "error": "..." }`) :
+   ```bash
+   COLD_DM_RUNNER="node scripts/dm-runner.js" npm run cold-dm -- --limit 20 --delay 2
+   # ou
+   npm run cold-dm -- --runner "node scripts/dm-runner.js" --limit 20 --delay 2
+   ```
 
-## Pages
+Par défaut (aucun exécuteur configuré), le worker est bloquant : il sélectionne et affiche ce qui aurait été traité, puis s'arrête sans envoyer aucun message.
 
-| Page | Contenu |
-| --- | --- |
-| `/` | Connexion, recherche du `messaging_id`, envoi d'un message, historique |
-| `/campaign` | Campagne vers les testeurs, file d'envoi, statuts |
-| `/messages` | Conversations de partenariat et messages (disponible après validation de l'app) |
+### Contrat de l'exécuteur
 
-### Recherche (`POST /api/messaging-id`)
+L'exécuteur reçoit `{ id, username, message, campaign }` sur l'entrée standard et doit afficher un JSON sur la sortie standard : `{ "ok": true }` en cas de succès, sinon `{ "ok": false, "code": "...", "error": "..." }`. Le code `blocked` (ou un crash du processus) arrête immédiatement la boucle.
 
-- Body : `{ "username": "..." }`. Accepte `nom`, `@nom` ou `instagram.com/nom`,
-  normalisé en minuscules et validé avec `^[a-z0-9._]{1,30}$`.
-- Appel de `GET /{version}/{IG_USER_ID}/creator_marketplace_creators` avec le token de
-  la Page connectée et `appsecret_proof`. Timeout de 10 secondes, `cache: "no-store"`.
-- `messaging_id` jamais fabriqué : seule la réponse Meta est utilisée.
+### Sécurité de la base
 
-### Envoi d'un message (`POST /api/send-dm`)
+Au démarrage (partagé par l'application Next.js et le worker via `lib/store.ts`), une migration idempotente vérifie et ajoute si besoin les colonnes `error_message`, `sent_at` et `opened_at` sur `invitations` : elle préserve l'historique existant et ne touche pas aux tables `legacy_*`. Les statuts `ready`, `opened`, `sent`, `replied`, `skipped`, `unreachable` et `opted_out` restent intacts.
 
-- Body : `{ "username": "...", "text": "..." }`. Le `messaging_id` est toujours
-  recherché côté serveur ; un `messagingId` envoyé par le navigateur est ignoré.
-- Texte refusé s'il est vide ou dépasse 1000 octets UTF-8.
-- Envoi via `POST /{PAGE_ID}/messages` avec `folder: "partnership"`.
-- Aucune relance automatique : en cas de timeout, le message peut être parti.
-- Les codes `2207092` à `2207096` sont expliqués en français et en anglais.
-- Chaque envoi est enregistré dans l'historique SQLite (créateur, texte, date,
-  `message_id`, statut).
+## Routine d'exploitation — worker cold DM
 
-### Limite de 2 messages par créateur sur 30 jours
+### 1. Pré-vérifications avant exécution
 
-Avant chaque envoi, le serveur compte les messages déjà envoyés à ce créateur par
-cette application (envois unitaires et campagnes) sur les 30 derniers jours. Au-delà
-de 2, l'envoi est refusé (`quota_reached`).
+- Vérifier que `backups/poc-20261216-072610.db` existe et n'est **jamais** écrasée ni modifiée.
+- Ne jamais écrire directement dans `data/poc.db` : travailler sur une copie isolée (ex. `D:\_test-cold-dm\poc-test.db`) ou sur une base dédiée.
+- Supprimer ou archiver le dossier de test isolé lorsqu'il n'est plus nécessaire :
+  ```powershell
+  Remove-Item -Recurse -Force D:\_test-cold-dm
+  ```
+- Règles de sélection actives (appliquées par le worker) :
+  - `status = 'ready'` uniquement,
+  - `username` normalisé valide (`^[a-z0-9._]{1,30}$`) et absent des lignes `opted_out`,
+  - aucun contact (`sent` / `replied`) avec `sent_at` dans les 30 derniers jours,
+  - `message` non vide, non réduit à une simple salutation et de longueur valide.
 
-**Limite connue :** l'application ne peut pas vérifier si le créateur a répondu.
-La règle compte donc tous les envois, qu'il y ait eu une réponse ou non. Elle est
-plus stricte que la règle « 2 messages sans réponse ».
+### 2. Paramètres de cadence et sécurité
 
-### Conversations (`GET /api/conversations`, `GET /api/conversations/{id}/messages`)
+- Toujours commencer par `--dry-run` pour valider la sélection sans aucune écriture.
+- Utiliser `--limit` pour des petits lots (ex. `--limit 5` ou `--limit 10`).
+- Utiliser `--delay` pour espacer les envois (ex. `--delay 2` secondes entre deux traitements).
+- Le worker s'arrête immédiatement si l'exécuteur retourne `code: "blocked"`, lève une exception ou crash.
+- En cas d'anomalie sur un compte (échec non bloquant), le statut passe à `unreachable` avec `error_message` renseigné, et le worker continue avec l'invitation suivante.
 
-- `GET /{PAGE_ID}/conversations?platform=instagram&folder=partnership`, puis
-  `GET /{CONVERSATION_ID}/messages?fields=id,created_time,from,to,message`.
-- **En mode test, ces appels ne sont pas faits.** La page affiche « Disponible après
-  validation de l'app » et aucune donnée n'est inventée.
-- Hors mode test, un refus de Meta est expliqué en français avec le détail renvoyé
-  par Meta (code, sous-code, `fbtrace_id`).
+### 3. Contrôle post-run et hygiène du dépôt
 
-## POC de campagne (`/campaign`)
+Après chaque exécution :
 
-Sélection des testeurs, message avec `{{username}}`, confirmation, puis tableau des
-statuts actualisé toutes les 2 secondes.
+1. Vérifier les colonnes de la ligne traitée :
+   ```sql
+   SELECT id, username, status, opened_at, sent_at, error_message FROM invitations WHERE id = <id>;
+   ```
+   Attendu succès : `status = 'sent'`, `opened_at` et `sent_at` renseignés, `error_message` NULL.
+   Attendu échec : `status = 'unreachable'`, `opened_at` renseigné, `sent_at` NULL, `error_message` rempli.
 
-### Worker
+2. Vérifier la cohérence de `invitation_events` :
+   ```sql
+   SELECT id, action, before_json, undone, created_at FROM invitation_events WHERE invitation_id = <id> ORDER BY id ASC;
+   ```
+   Au moins 2 lignes (`opened` puis `sent` / `unreachable`), `before_json` reflète l'état avant chaque action, `undone = 0`.
 
-```bash
-npm run dev      # l'application
-npm run worker   # envoie les invitations en file, une à une
-```
+3. Tester l'annulation (`undoLast`) pour confirmer que le bouton « Annuler la dernière action » reste fonctionnel.
 
-Le worker charge `.env.local` lui-même et lit la connexion au démarrage : après une
-nouvelle connexion ou une déconnexion, relancez-le. Il attend 5 secondes quand la file
-est vide. Au démarrage, les envois restés en `sending` passent en `uncertain`.
+4. Vérifier l'absence de fichiers temporaires dans le dépôt :
+   ```bash
+   git status --short
+   ```
+   Aucun fichier `*.db`, log ou script de runner temporaire ne doit apparaître dans le dépôt.
 
-### Stockage
+## Tests
 
-- SQLite (`better-sqlite3`) dans `data/poc.db`, ignoré par Git.
-- Table `invitations` avec contrainte unique `(campaign_id, username)`.
-- `POC_DB_PATH` permet de choisir un autre fichier (les tests utilisent `:memory:`).
-
-### Statuts
-
-| Statut | Signification |
-| --- | --- |
-| `queued` | En attente (y compris les reprises programmées) |
-| `sending` | Réservé par le worker, envoi en cours |
-| `sent` | Envoyé, avec `message_id` et heure |
-| `failed` | Échec définitif (ex. 2207095, ou erreur inconnue) |
-| `not_eligible` | Créateur non éligible (2207092, 2207093) |
-| `uncertain` | Timeout ou coupure réseau : le message est peut-être parti. Aucune relance |
-
-### Règles de reprise
-
-- `2207094` : remis en `queued` dans 1 heure.
-- `2207096` : remis en `queued` dans 24 heures.
-- `2207095` : `failed`, sans nouvel essai.
-- Code `190` (token) : l'invitation repasse en `queued` et le worker s'arrête.
-  Reconnectez Instagram puis relancez `npm run worker`.
-
-## Sécurité
-
-- Tokens et secret d'application : serveur uniquement, jamais `NEXT_PUBLIC_`.
-- Le token de Page est chiffré en base ; le navigateur ne reçoit jamais de token.
-- Les réponses, erreurs et logs ne contiennent ni token ni secret.
-- Le `state` OAuth est vérifié contre un cookie HttpOnly à chaque retour.
-- Les tests simulent `fetch` : aucun vrai message n'est envoyé.
-
-## Limites
-
-- Pas d'authentification de l'application : usage localhost uniquement.
-- Une seule connexion (un seul compte Instagram) par installation.
-- La limite de 2 messages est appliquée à l'envoi, sans pouvoir vérifier les réponses.
-- Les conversations ne sont disponibles qu'après validation de l'application par Meta
-  (Advanced Access).
-- Les messages d'erreur du serveur sont en français.
-- Meta ne renvoie pas de `messaging_id` dans tous les cas (voir le message affiché).
-
----
-
-## App Review notes (English)
-
-**What the app does.** A single operator runs this tool on localhost to contact
-Instagram creators through the official Messenger/Instagram messaging-partnership
-flow.
-
-**How to test (sandbox).**
-
-1. Start the app at `http://localhost:4000`.
-2. Click **Connect Instagram** and sign in with a tester account. Choose the Page
-   linked to the professional Instagram account.
-3. The **Mode test** badge is shown. The search lists testers and matches the
-   username exactly (case-insensitive).
-4. Send a message: the preview, the confirmation step and the disabled button during
-   sending are shown. The result shows the `message_id` and is stored in history.
-5. The **/messages** page explains that conversations are available after app
-   validation. It does not show fake data in sandbox.
-
-**Permissions used.** Instagram creator marketplace lookup, partnership messaging
-(send), and conversation/message reading (available after validation).
-
-**Safeguards.**
-
-- Only official Meta APIs. No scraping, no browser automation, no cookies, no Instagram
-  password.
-- Access tokens are encrypted at rest and never sent to the browser or logged.
-- Outgoing messages are limited to 2 per creator in 30 days, counted by this app. The
-  app cannot verify replies, so the limit counts every send.
-- Every send requires explicit confirmation. Nothing is sent automatically except the
-  campaign worker, which the operator starts manually.
-- Disconnecting deletes the stored token.
-
-**Known limitations.** Single localhost operator with no login. Conversation reading
-needs Advanced Access and is unavailable in sandbox.
+- `invitations-rules` : normalisation des noms, salutations, gabarits, lots.
+- `invitations-store` : refus (doublon, 30 jours, `opted_out`), statuts, annulation, file du téléphone, statistiques.
+- `invitations-route` : codes HTTP des routes, export CSV.
+- `migration` : préservation de l'historique, suppression des tokens, idempotence.
+- `phone-bridge` : parsing adb et erreurs de connexion, stub du pilote, copie (3 cas).
+- `csv` : échappement et protection contre l'injection de formules.
+#   p o c - D M s - i n t g r a m  
+ 
