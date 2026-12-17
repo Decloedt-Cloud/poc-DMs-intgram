@@ -8,9 +8,9 @@ const display = Bricolage_Grotesque({ subsets: ["latin"], variable: "--font-bric
 const body = Instrument_Sans({ subsets: ["latin"], variable: "--font-instrument", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Wayo Ads · Écrivez à un créateur",
+  title: "Wayo Ads · Invitations",
   description:
-    "Trouver le messaging_id d'un compte Instagram via l'API Creator Marketplace de Meta. / Find an Instagram messaging_id via Meta's Creator Marketplace API.",
+    "Préparer et suivre les invitations Instagram envoyées depuis un téléphone branché en USB. / Prepare and track Instagram invitations sent from a phone connected over USB.",
 };
 
 /** Applique le thème enregistré avant le premier rendu, pour éviter un flash. */

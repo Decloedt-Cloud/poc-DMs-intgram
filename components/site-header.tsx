@@ -3,16 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useI18n } from "./i18n-provider";
-import ConnectionCard from "./connection-card";
 import ThemeToggle from "./theme-toggle";
 
 const LINKS = [
   { href: "/", key: "nav.home" },
-  { href: "/campaign", key: "nav.campaign" },
-  { href: "/messages", key: "nav.messages" },
+  { href: "/telephone", key: "nav.phone" },
 ] as const;
 
-/** Barre haute fine : marque, navigation, thème, langue et compte connecté. */
+/** Barre haute fine : marque, navigation, thème et langue. */
 export default function SiteHeader() {
   const { t, lang, setLang } = useI18n();
   const pathname = usePathname();
@@ -25,7 +23,6 @@ export default function SiteHeader() {
           {t("brand.name")}
         </Link>
 
-        {/* Sous 1024 px, la navigation passe sur sa propre ligne pleine largeur. */}
         <nav aria-label={t("nav.main")} className="order-3 flex w-full items-center gap-1 overflow-x-auto lg:order-none lg:w-auto lg:flex-1">
           {LINKS.map((link) => {
             const active = pathname === link.href;
@@ -61,7 +58,6 @@ export default function SiteHeader() {
               </button>
             ))}
           </div>
-          <ConnectionCard />
         </div>
       </div>
     </header>

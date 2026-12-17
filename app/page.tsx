@@ -1,5 +1,5 @@
-﻿import MessagingIdFinder from "@/components/messaging-id-finder";
+﻿import InvitationsPage from "@/components/invitations-page";
 
 export default function Home() {
-  return <MessagingIdFinder />;
+  return <InvitationsPage />;
 }

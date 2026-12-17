@@ -1,32 +1,33 @@
 {
-    "name":  "messaging-id-finder",
-    "version":  "0.1.0",
-    "private":  true,
-    "scripts":  {
-                    "dev":  "next dev -p 4000",
-                    "build":  "next build",
-                    "start":  "next start -p 4000",
-                    "lint":  "eslint",
-                    "test":  "vitest run",
-                    "worker":  "tsx worker/index.ts"
-                },
-    "dependencies":  {
-                         "better-sqlite3":  "^13.2.0",
-                         "next":  "16.5.1",
-                         "react":  "19.3.1",
-                         "react-dom":  "19.3.1"
-                     },
-    "devDependencies":  {
-                            "@tailwindcss/turbopack":  "4.3.3",
-                            "@types/better-sqlite3":  "^9.6.0",
-                            "@types/node":  "^20",
-                            "@types/react":  "^19",
-                            "@types/react-dom":  "^19",
-                            "eslint":  "^10",
-                            "eslint-config-next":  "16.5.1",
-                            "tailwindcss":  "4.3.3",
-                            "tsx":  "^4.23.16",
-                            "typescript":  "^5",
-                            "vitest":  "^3.2.7"
-                        }
+  "name": "messaging-id-finder",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 4000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 4000",
+    "phone": "tsx scripts/phone.ts",
+    "cold-dm": "tsx scripts/cold-dm-worker.ts",
+    "lint": "eslint",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
+    "typescript": "^5",
+    "vitest": "^3.2.7"
+  }
 }
