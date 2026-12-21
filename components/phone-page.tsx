@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n-provider";
 import { BTN_GHOST, BTN_PRIMARY, Notice } from "./ui";
 import { sendAction, sendAdbAction, undoLastAction, useInvitationsFeed } from "./use-invitations-feed";
@@ -14,12 +14,14 @@ function CurrentCard({
   total,
   onChanged,
   onError,
+  locked,
 }: {
   invitation: Invitation;
   position: number;
   total: number;
   onChanged: () => void;
   onError: (message: string) => void;
+  locked: boolean;
 }) {
   const { t } = useI18n();
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -85,7 +87,7 @@ function CurrentCard({
         <button
           type="button"
           onClick={() => void sendAdb()}
-          disabled={copyBlocked || busy}
+          disabled={copyBlocked || busy || locked}
           className={`${BTN_PRIMARY} min-h-12 text-base`}
         >
           {t("phone.sendAdb")}
@@ -148,12 +150,102 @@ function CurrentCard({
   );
 }
 
+type WaveRow = { id: number; username: string; serial: string; ok: boolean; message?: string };
+
 export default function PhonePage() {
   const { t } = useI18n();
   const { data, failed, refresh } = useInvitationsFeed(2000);
   const [error, setError] = useState<string | null>(null);
   const [undoMessage, setUndoMessage] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
+  const [phones, setPhones] = useState<string[] | null>(null);
+  const [running, setRunning] = useState(false);
+  const [wave, setWave] = useState<WaveRow[] | null>(null);
+  const [parallelNote, setParallelNote] = useState<string | null>(null);
+  const [autoApi, setAutoApi] = useState(true);
+  const stopRef = useRef(false);
+  const runningRef = useRef(false);
+  const autoRef = useRef(true);
+
+  const apiReadyIds = (data?.invitations ?? [])
+    .filter((invitation) => invitation.source === "api" && invitation.status === "ready")
+    .map((invitation) => invitation.id);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadPhones() {
+      try {
+        const res = await fetch("/api/phone/devices", { cache: "no-store" });
+        const json = (await res.json()) as { phones?: string[] };
+        if (!cancelled) setPhones(json.phones ?? []);
+      } catch {
+        if (!cancelled) setPhones([]);
+      }
+    }
+    void loadPhones();
+    const timer = setInterval(() => void loadPhones(), 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  async function sendParallel(ids?: number[]) {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    stopRef.current = false;
+    setRunning(true);
+    setError(null);
+    setParallelNote(null);
+    try {
+      while (!stopRef.current) {
+        const res = await fetch("/api/phone/send-parallel", {
+          method: "POST",
+          headers: ids ? { "Content-Type": "application/json" } : undefined,
+          body: ids ? JSON.stringify({ ids }) : undefined,
+          cache: "no-store",
+        });
+        const json = (await res.json()) as {
+          status: string;
+          message?: string;
+          phones?: string[];
+          results?: WaveRow[];
+          remaining?: number;
+        };
+        if (json.phones) setPhones(json.phones);
+        if (json.status !== "ok") {
+          setError(json.message || t("error.action"));
+          break;
+        }
+        setWave(json.results ?? []);
+        refresh();
+        if (!json.results || json.results.length === 0 || json.remaining === 0) {
+          setParallelNote(t("phone.parallelDone"));
+          break;
+        }
+        if (ids) {
+          ids = ids.filter((id) => !(json.results ?? []).some((row) => row.id === id && row.ok));
+          if (ids.length === 0) {
+            setParallelNote(t("phone.parallelDone"));
+            break;
+          }
+        }
+      }
+    } catch {
+      setError(t("error.network"));
+    } finally {
+      runningRef.current = false;
+      setRunning(false);
+      refresh();
+    }
+  }
+
+  useEffect(() => {
+    if (!autoRef.current || runningRef.current || !phones?.length || apiReadyIds.length === 0) return;
+    void sendParallel(apiReadyIds);
+    // L'envoi ne repart que lorsque la liste des créateurs API prêts change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoApi, phones, apiReadyIds.join(",")]);
 
   async function undo() {
     if (undoBusy) return;
@@ -173,6 +265,58 @@ export default function PhonePage() {
         <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">{t("phone.title")}</h1>
         <p className="text-sm text-muted">{t("phone.subtitle")}</p>
         <p className="text-xs text-muted">{t("phone.usbHint")}</p>
+        <p className="text-sm text-muted">
+          {phones === null
+            ? t("common.loading")
+            : phones.length === 0
+              ? t("phone.phonesMissing")
+              : t("phone.phonesConnected", { count: phones.length })}
+        </p>
+        <label className="flex items-center gap-2 pt-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={autoApi}
+            onChange={(event) => {
+              autoRef.current = event.target.checked;
+              setAutoApi(event.target.checked);
+            }}
+          />
+          {t("phone.autoApi")}
+        </label>
+        {autoApi && apiReadyIds.length > 0 && !running && (
+          <p className="text-sm text-muted">{t("phone.autoApi.wait", { count: apiReadyIds.length })}</p>
+        )}
+        <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center">
+          {running ? (
+            <button type="button" onClick={() => { stopRef.current = true; }} className={`${BTN_GHOST} min-h-12 text-base`}>
+              {t("phone.stopParallel")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void sendParallel()}
+              disabled={phones !== null && phones.length === 0}
+              className={`${BTN_PRIMARY} min-h-12 text-base`}
+            >
+              {t("phone.sendParallel")}
+            </button>
+          )}
+        </div>
+        {running && wave && wave.length > 0 && (
+          <p className="text-sm text-ink">{t("phone.parallelRunning", { names: wave.map((row) => `@${row.username}`).join(", ") })}</p>
+        )}
+        {parallelNote && <p className="text-sm text-muted">{parallelNote}</p>}
+        {wave && wave.some((row) => !row.ok) && (
+          <Notice tone="bad">
+            {wave
+              .filter((row) => !row.ok)
+              .map((row) => (
+                <p key={row.id} className="text-sm">
+                  @{row.username} : {row.message}
+                </p>
+              ))}
+          </Notice>
+        )}
         {phone && <p className="text-sm text-muted">{t("phone.counts", { ready: phone.ready, done: phone.done })}</p>}
         {failed && <p className="text-sm text-bad">{t("error.network")}</p>}
       </header>
@@ -197,6 +341,7 @@ export default function PhonePage() {
           total={total}
           onChanged={refresh}
           onError={setError}
+          locked={running}
         />
       )}
 

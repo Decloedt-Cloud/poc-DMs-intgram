@@ -50,6 +50,6 @@ export async function POST(request: Request) {
       : "Campagne";
 
   const results = getStore().createInvitations(items, campaign, new Date());
-  const created = results.filter((r) => r.ok).length;
+  const created = results.filter((r) => r.ok && !r.already).length;
   return NextResponse.json({ status: "ok", created, results });
 }

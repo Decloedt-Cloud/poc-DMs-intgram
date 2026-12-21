@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isGreetingOnly, parseBatch, renderTemplate, validateMessage, MESSAGE_MAX_BYTES } from "@/lib/invitations";
+import { isGreetingOnly, importListText, parseBatch, renderTemplate, validateMessage, MESSAGE_MAX_BYTES } from "@/lib/invitations";
 import { normalizeUsername } from "@/lib/username";
 
 describe("normalizeUsername (nom, @nom, URL)", () => {
@@ -55,5 +55,11 @@ describe("messages d'invitation", () => {
       { raw: "@simo", detail: "" },
       { raw: "morocan_dev", detail: "" },
     ]);
+  });
+
+  it("importe un txt ou un csv en lot « nom | détail »", () => {
+    expect(importListText("kouchina5\n@wayo.ads | reels\n")).toBe("kouchina5\n@wayo.ads | reels");
+    expect(importListText("username,detail\nkouchina5,reels mode\n")).toBe("kouchina5 | reels mode");
+    expect(importListText("nom;détail\nsimo;collab")).toBe("simo | collab");
   });
 });

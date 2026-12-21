@@ -47,6 +47,57 @@ export function parseBatch(text: string): BatchLine[] {
     });
 }
 
+const HEADER_CELL = /^(nom|name|username|user|instagram|créateur|createur|compte)$/i;
+
+function splitCells(line: string, separator: "," | ";"): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const char of line) {
+    if (char === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if (char === separator && !quoted) {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+/**
+ * Transforme un .txt ou .csv en texte de lot : un créateur par ligne, « nom | détail ».
+ * Un en-tête nom/username est ignoré. La virgule ou le point-virgule sépare le détail.
+ */
+export function importListText(text: string): string {
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const body = lines.filter((line, index) => {
+    if (index !== 0 || line.includes("|")) return true;
+    const separator = line.includes(",") ? "," : line.includes(";") ? ";" : null;
+    const first = separator ? splitCells(line, separator)[0] : line;
+    return !HEADER_CELL.test(first);
+  });
+  return body
+    .map((line) => {
+      if (line.includes("|")) return line;
+      const separator = line.includes(",") ? "," : line.includes(";") ? ";" : null;
+      if (!separator) return line;
+      const [raw, ...rest] = splitCells(line, separator);
+      const detail = rest.join(separator).trim();
+      return detail ? `${raw} | ${detail}` : raw;
+    })
+    .filter((line) => line.trim() !== "")
+    .join("\n");
+}
+
 /** Ligne de progression affichée pour chaque invitation (ordre métier). */
 export const PROGRESS_STEPS = ["ready", "opened", "sent", "replied"] as const;
 

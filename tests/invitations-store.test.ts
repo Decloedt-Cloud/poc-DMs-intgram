@@ -22,7 +22,15 @@ describe("ajout d'invitations", () => {
     const store = fresh();
     const [result] = store.createInvitations([{ raw: "@Hamza_Dev", message: msg("hamza_dev") }], "Test", NOW);
     expect(result).toEqual({ ok: true, id: 1, username: "hamza_dev" });
-    expect(store.getInvitation(1)).toMatchObject({ status: "ready", username: "hamza_dev", campaign: "Test" });
+    expect(store.getInvitation(1)).toMatchObject({ status: "ready", username: "hamza_dev", campaign: "Test", source: "manual" });
+  });
+
+  it("marque comme API un créateur reçu par le matching", () => {
+    const store = fresh();
+    const [result] = store.createInvitations([{ raw: "ziko.atif_ne", message: msg("ziko.atif_ne") }], "Wayo Ads", NOW, "api");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(store.getInvitation(result.id)?.source).toBe("api");
   });
 
   it("refuse nom invalide, salutation seule et message vide, avec une raison", () => {
@@ -44,7 +52,7 @@ describe("ajout d'invitations", () => {
     expect(store.listInvitations()).toHaveLength(0);
   });
 
-  it("refuse un doublon déjà dans la file, même dans le même lot", () => {
+  it("laisse un doublon déjà dans la file, sans deuxième ligne", () => {
     const store = fresh();
     const results = store.createInvitations(
       [
@@ -55,7 +63,8 @@ describe("ajout d'invitations", () => {
       NOW,
     );
     expect(results[0].ok).toBe(true);
-    expect(results[1]).toEqual({ ok: false, input: "@hamza", reason: "queued" });
+    expect(results[1]).toMatchObject({ ok: true, username: "hamza", already: true });
+    if (results[0].ok && results[1].ok) expect(results[1].id).toBe(results[0].id);
   });
 
   it("refuse un créateur contacté il y a moins de 30 jours, accepte après 30 jours", () => {
@@ -128,6 +137,28 @@ describe("file du téléphone", () => {
     expect(store.currentForPhone(NOW).current?.username).toBe("alpha");
     store.transition(a, "opened", NOW);
     expect(store.currentForPhone(NOW).current).toMatchObject({ id: a, status: "opened" });
+  });
+
+  it("réserve un créateur différent pour chaque téléphone", () => {
+    const store = fresh();
+    addOne(store, "alpha");
+    addOne(store, "beta");
+    addOne(store, "gamma");
+    const claimed = store.claimReady(2, NOW);
+    expect(claimed.map((item) => item.username)).toEqual(["alpha", "beta"]);
+    expect(claimed.every((item) => item.status === "opened")).toBe(true);
+    expect(store.claimReady(2, NOW).map((item) => item.username)).toEqual(["gamma"]);
+    expect(store.currentForPhone(NOW).ready).toBe(0);
+  });
+
+  it("réserve seulement les comptes demandés, un par téléphone", () => {
+    const store = fresh();
+    const alpha = addOne(store, "alpha");
+    const beta = addOne(store, "beta");
+    addOne(store, "gamma");
+    const claimed = store.claimIds([beta, alpha], 1, NOW);
+    expect(claimed.map((item) => item.username)).toEqual(["beta"]);
+    expect(store.getInvitation(alpha)?.status).toBe("ready");
   });
 
   it("exclut de la file les créateurs contactés il y a moins de 30 jours", () => {

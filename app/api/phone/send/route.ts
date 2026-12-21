@@ -34,8 +34,11 @@ export async function POST(request: Request) {
   // 2. Tenter l'envoi ADB
   const result = await adbPhoneDriver.sendMessage(invitation.username, invitation.message);
   if (!result.ok) {
-    // En cas d'échec ADB, on marque comme injoignable avec l'erreur
-    store.transition(id, "unreachable", now, { errorMessage: result.message });
+    if (result.message.includes("paramètres de sécurité")) {
+      store.releaseClaim(id, result.message);
+    } else {
+      store.transition(id, "unreachable", now, { errorMessage: result.message });
+    }
     return NextResponse.json({ status: "error", code: result.code, message: result.message }, { status: 500 });
   }
 

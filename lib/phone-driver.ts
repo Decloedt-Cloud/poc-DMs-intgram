@@ -1,37 +1,63 @@
 import { spawnSync } from "node:child_process";
-import { getAdbPath, parseAdbDevices, checkDevices } from "./adb";
+import { adbSpawnEnv, getAdbPath, listPhoneConnections, type ReadyPhone } from "./adb";
 import { PHONE_CONFIG } from "./phone-config";
+
+const busyPhones = new Set<string>();
+
+/** Vrai si ce téléphone est déjà en train d'envoyer un message. */
+export function isPhoneBusy(serial: string): boolean {
+  return busyPhones.has(serial);
+}
 
 export type PhoneDriverResult =
   | { ok: true }
   | { ok: false; code: "not_implemented" | "device_error" | "adb_error"; message: string };
 
 export interface PhoneDriver {
-  sendMessage(username: string, text: string): Promise<PhoneDriverResult>;
+  sendMessage(username: string, text: string, target?: ReadyPhone): Promise<PhoneDriverResult>;
 }
 
 /** Pilote ADB : automatise les clics et la saisie sur Instagram. */
 export const adbPhoneDriver: PhoneDriver = {
-  async sendMessage(username: string, text: string) {
+  async sendMessage(username: string, text: string, target?: ReadyPhone) {
     const adb = getAdbPath();
 
-    // 1. Vérification de l'appareil
-    const devicesRes = spawnSync(adb, ["devices"], { encoding: "utf8" });
-    const check = checkDevices(devicesRes.stdout ? parseAdbDevices(devicesRes.stdout) : null);
-    if (!check.ok) {
-      return { ok: false, code: "device_error", message: check.message };
+    let phone = target;
+    if (!phone) {
+      const listed = listPhoneConnections(adb);
+      if (!listed.ok) {
+        return { ok: false, code: "device_error", message: listed.check.message };
+      }
+      phone = listed.phones[0];
     }
+    if (busyPhones.has(phone.serial)) {
+      return { ok: false, code: "device_error", message: "Ce téléphone envoie déjà un message." };
+    }
+    busyPhones.add(phone.serial);
+    const prefix = ["-P", String(phone.port), "-s", phone.serial];
 
-    const run = (args: string[]) => spawnSync(adb, args, { encoding: "utf8" });
+    const run = (args: string[]) => spawnSync(adb, [...prefix, ...args], { encoding: "utf8", env: adbSpawnEnv() });
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
     try {
-      const run = (args: string[]) => spawnSync(adb, args, { encoding: "utf8" });
+      const run = (args: string[]) => spawnSync(adb, [...prefix, ...args], { encoding: "utf8", env: adbSpawnEnv() });
       const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-      // 2. Ouvrir la discussion Instagram
+      // 2. Ouvrir la discussion dans Instagram uniquement.
+      // Le lien https est aussi pris par Chrome et SnapTube : on vise l'activité Instagram,
+      // sinon ColorOS affiche le choix d'application.
       const url = `https://ig.me/m/${username}`;
-      run(["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url]);
+      run([
+        "shell",
+        "am",
+        "start",
+        "-n",
+        "com.instagram.android/com.instagram.url.UrlHandlerLauncherActivity",
+        "-a",
+        "android.intent.action.VIEW",
+        "-d",
+        url,
+      ]);
       await sleep(7000); // On laisse vraiment le temps de charger
 
       // 3. Récupérer la structure de l'écran pour trouver les boutons
@@ -55,7 +81,13 @@ export const adbPhoneDriver: PhoneDriver = {
       let targetY = textField?.y ?? PHONE_CONFIG.inputY;
 
       // 4. Cliquer sur le champ de texte
-      run(["shell", "input", "tap", String(targetX), String(targetY)]);
+      const tap = run(["shell", "input", "tap", String(targetX), String(targetY)]);
+      const tapError = `${tap.stderr ?? ""}\n${tap.stdout ?? ""}`;
+      if (tap.status !== 0 || tapError.includes("INJECT_EVENTS")) {
+        throw new Error(
+          "Ce téléphone bloque les clics automatiques. Dans Options pour les développeurs, active « Débogage USB (paramètres de sécurité) », puis relance l'envoi.",
+        );
+      }
       await sleep(1500);
 
       // 5. Saisir le texte (on nettoie tout ce qui peut bloquer)
@@ -101,6 +133,8 @@ export const adbPhoneDriver: PhoneDriver = {
         code: "adb_error",
         message: err instanceof Error ? err.message : String(err),
       };
+    } finally {
+      busyPhones.delete(phone.serial);
     }
   },
 };

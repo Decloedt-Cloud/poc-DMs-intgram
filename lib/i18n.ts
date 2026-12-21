@@ -28,6 +28,15 @@ export const DICT: Record<string, Entry> = {
     fr: "Format : nom ou « nom | détail ». Le détail remplace {{detail}} dans le modèle.",
     en: "Format: name or “name | detail”. The detail replaces {{detail}} in the template.",
   },
+  "add.import": { fr: "Importer et envoyer", en: "Import and send" },
+  "add.import.loaded": {
+    fr: "{count} compte(s) importé(s). L'envoi démarre sur les téléphones.",
+    en: "{count} account(s) imported. Sending starts on the phones.",
+  },
+  "add.import.sending": { fr: "Envoi automatique : {names}", en: "Automatic send: {names}" },
+  "add.import.sent": { fr: "Envoi terminé.", en: "Sending finished." },
+  "add.import.empty": { fr: "Ce fichier ne contient aucun créateur.", en: "This file contains no creators." },
+  "add.import.read": { fr: "Impossible de lire ce fichier.", en: "Could not read this file." },
   "add.template.label": { fr: "Modèle de message", en: "Message template" },
   "add.template.help": {
     fr: "Variables : {{username}} (nom du créateur) et {{detail}}.",
@@ -43,6 +52,10 @@ export const DICT: Record<string, Entry> = {
   "add.preview.edit": { fr: "Message pour {username}", en: "Message for {username}" },
   "add.preview.empty": { fr: "Aucun créateur prêt. Saisissez un nom puis préparez l'aperçu.", en: "No creator ready. Enter a name, then prepare the preview." },
   "add.result.created": { fr: "{count} invitation(s) ajoutée(s) à la file.", en: "{count} invitation(s) added to the queue." },
+  "add.result.already": {
+    fr: "Déjà dans la file, l'envoi n'est pas bloqué : {names}",
+    en: "Already in the queue, sending is not blocked: {names}",
+  },
   "add.result.rejected": { fr: "{count} ligne(s) refusée(s) :", en: "{count} line(s) rejected:" },
   "add.reject.invalid_username": { fr: "nom Instagram invalide", en: "invalid Instagram name" },
   "add.reject.empty_message": { fr: "message vide", en: "empty message" },
@@ -90,6 +103,22 @@ export const DICT: Record<string, Entry> = {
   "phone.empty.body": { fr: "Ajoutez des créateurs depuis l'ordinateur.", en: "Add creators from the computer." },
   "phone.message": { fr: "Message préparé", en: "Prepared message" },
   "phone.sendAdb": { fr: "Envoyer via téléphone (ADB)", en: "Send via phone (ADB)" },
+  "phone.autoApi": {
+    fr: "Envoi automatique des créateurs reçus par l'API",
+    en: "Automatically send creators received from the API",
+  },
+  "phone.autoApi.wait": {
+    fr: "{count} créateur(s) reçu(s) par l'API. L'envoi démarre sur le téléphone.",
+    en: "{count} creator(s) received from the API. Sending starts on the phone.",
+  },
+  "phone.stopParallel": { fr: "Arrêter après ce lot", en: "Stop after this batch" },
+  "phone.phonesConnected": {
+    fr: "{count} téléphone(s) connecté(s). Chacun envoie un créateur différent en même temps.",
+    en: "{count} phone(s) connected. Each one sends a different creator at the same time.",
+  },
+  "phone.phonesMissing": { fr: "Aucun téléphone connecté.", en: "No phone connected." },
+  "phone.parallelRunning": { fr: "Envoi en cours : {names}", en: "Sending now: {names}" },
+  "phone.parallelDone": { fr: "File parallèle terminée.", en: "Parallel queue finished." },
   "phone.copyOpen": { fr: "Copier et ouvrir Instagram", en: "Copy and open Instagram" },
   "phone.copied": { fr: "Message copié. Collez-le avec Ctrl+V.", en: "Message copied. Paste it with Ctrl+V." },
   "phone.copyFailed": {

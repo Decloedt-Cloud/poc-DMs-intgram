@@ -30,6 +30,7 @@ export type Invitation = {
   note: string | null;
   error_message: string | null;
   created_at: string;
+  source: "manual" | "api";
 };
 
 /** Actions de l'opérateur, et statuts d'origine acceptés pour chacune. */
@@ -54,7 +55,7 @@ export type CreateRejectReason =
   | "opted_out";
 
 export type CreateResult =
-  | { ok: true; id: number; username: string }
+  | { ok: true; id: number; username: string; already?: boolean }
   | { ok: false; input: string; reason: CreateRejectReason };
 
 export type TransitionResult =
@@ -83,7 +84,8 @@ CREATE TABLE IF NOT EXISTS invitations (
   replied_at TEXT,
   note TEXT,
   error_message TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual'
 );
 
 CREATE INDEX IF NOT EXISTS idx_invitations_status ON invitations (status, id);
@@ -153,6 +155,10 @@ function ensureInvitationColumns(db: Database.Database): void {
       db.exec(`ALTER TABLE invitations ADD COLUMN ${col} TEXT`);
     }
   }
+  if (!existing.includes("source")) {
+    db.exec("ALTER TABLE invitations ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
+    db.exec("UPDATE invitations SET source = 'api' WHERE campaign = 'Wayo Ads'");
+  }
 }
 
 function snapshotOf(row: Invitation): Record<string, unknown> {
@@ -194,9 +200,10 @@ export function openStore(db: Database.Database) {
     items: { raw: string; message: string }[],
     campaign: string,
     now: Date,
+    source: "manual" | "api" = "manual",
   ): CreateResult[] {
     const insert = db.prepare(
-      "INSERT INTO invitations (campaign, username, message, status, created_at) VALUES (?, ?, ?, 'ready', ?)",
+      "INSERT INTO invitations (campaign, username, message, status, created_at, source) VALUES (?, ?, ?, 'ready', ?, ?)",
     );
     const createdAt = now.toISOString();
     return db.transaction((): CreateResult[] =>
@@ -212,9 +219,17 @@ export function openStore(db: Database.Database) {
         }
         if (hasStatus(username, ["opted_out"])) return { ok: false, input: item.raw, reason: "opted_out" };
         if (contactedRecently(username, now)) return { ok: false, input: item.raw, reason: "contacted_recently" };
-        if (hasStatus(username, ["ready", "opened"])) return { ok: false, input: item.raw, reason: "queued" };
+        const queued = db
+          .prepare("SELECT id FROM invitations WHERE username = ? AND status IN ('ready', 'opened') ORDER BY id ASC LIMIT 1")
+          .get(username) as { id: number } | undefined;
+        if (queued) {
+          if (source === "api") {
+            db.prepare("UPDATE invitations SET source = 'api' WHERE id = ? AND status = 'ready'").run(queued.id);
+          }
+          return { ok: true, id: queued.id, username, already: true };
+        }
 
-        const info = insert.run(campaign, username, item.message, createdAt);
+        const info = insert.run(campaign, username, item.message, createdAt, source);
         return { ok: true, id: Number(info.lastInsertRowid), username };
       }),
     )();
@@ -351,6 +366,62 @@ export function openStore(db: Database.Database) {
     };
   }
 
+  /**
+   * Réserve jusqu'à `limit` invitations prêtes pour un envoi parallèle.
+   * Chaque ligne passe à « ouverte » dans la même transaction, pour qu'un second lot n'en prenne pas.
+   */
+  function claimReady(limit: number, now: Date): Invitation[] {
+    if (limit <= 0) return [];
+    const cutoff = new Date(now.getTime() - CONTACT_WINDOW_DAYS * DAY_MS).toISOString();
+    return db.transaction((): Invitation[] => {
+      const rows = db
+        .prepare(
+          `SELECT * FROM invitations WHERE status = 'ready'
+             AND username NOT IN (SELECT username FROM invitations WHERE status = 'opted_out')
+             AND NOT EXISTS (
+               SELECT 1 FROM invitations AS recent
+               WHERE recent.username = invitations.username
+                 AND recent.status IN ('sent', 'replied')
+                 AND recent.sent_at >= ?
+             )
+           ORDER BY id ASC LIMIT ?`,
+        )
+        .all(cutoff, limit) as Invitation[];
+      const claimed: Invitation[] = [];
+      for (const row of rows) {
+        const result = transition(row.id, "opened", now);
+        if (!result.ok) throw new Error(result.reason);
+        claimed.push(result.invitation);
+      }
+      return claimed;
+    })();
+  }
+
+  /** Réserve des invitations précises, dans l'ordre donné, dans la limite du nombre de téléphones. */
+  function claimIds(ids: number[], limit: number, now: Date): Invitation[] {
+    if (limit <= 0) return [];
+    const unique = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+    return db.transaction((): Invitation[] => {
+      const claimed: Invitation[] = [];
+      for (const id of unique) {
+        if (claimed.length >= limit) break;
+        const row = getRow.get(id) as Invitation | undefined;
+        if (!row || row.status !== "ready") continue;
+        const result = transition(id, "opened", now);
+        if (!result.ok) continue;
+        claimed.push(result.invitation);
+      }
+      return claimed;
+    })();
+  }
+
+  /** Remet une invitation réservée en « prêt » quand le téléphone a bloqué les clics. */
+  function releaseClaim(id: number, errorMessage: string): void {
+    db.prepare(
+      "UPDATE invitations SET status = 'ready', opened_at = NULL, error_message = ? WHERE id = ? AND status = 'opened'",
+    ).run(errorMessage, id);
+  }
+
   function stats(now: Date): Stats {
     const startOfDay = new Date(now);
     startOfDay.setHours(0, 0, 0, 0);
@@ -383,6 +454,9 @@ export function openStore(db: Database.Database) {
     undoLast,
     listInvitations,
     currentForPhone,
+    claimReady,
+    claimIds,
+    releaseClaim,
     stats,
     clearInvitations,
     getInvitation: (id: number): Invitation | undefined => getRow.get(id) as Invitation | undefined,

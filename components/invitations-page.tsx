@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useI18n } from "./i18n-provider";
 import { BTN_GHOST, BTN_PRIMARY, FIELD, Notice } from "./ui";
 import { useInvitationsFeed, undoLastAction, type FeedData } from "./use-invitations-feed";
 import { normalizeUsername } from "@/lib/username";
-import { parseBatch, progressIndex, PROGRESS_STEPS, renderTemplate, validateMessage } from "@/lib/invitations";
+import { importListText, parseBatch, progressIndex, PROGRESS_STEPS, renderTemplate, validateMessage } from "@/lib/invitations";
 import type { Invitation } from "@/lib/store";
 
 type Draft = { key: number; username: string | null; rawInput: string; detail: string; message: string };
@@ -91,16 +91,109 @@ export default function InvitationsPage() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: "info" | "bad"; text: string; rejected?: string[] } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const stopSendRef = useRef(false);
+  const [sending, setSending] = useState(false);
 
   const validDrafts = useMemo(() => drafts.filter((d) => draftProblem(d) === null), [drafts]);
 
-  function prepare() {
+  function prepareFrom(batchText: string) {
     const lines = [
       ...(single.trim() ? [{ raw: single.trim(), detail: singleDetail.trim() }] : []),
-      ...parseBatch(batch),
+      ...parseBatch(batchText),
     ];
     setDrafts(buildDrafts(lines, template));
     setFeedback(null);
+  }
+
+  function prepare() {
+    prepareFrom(batch);
+  }
+
+  async function sendImported(ids: number[]) {
+    let pending = [...ids];
+    setSending(true);
+    stopSendRef.current = false;
+    try {
+      while (pending.length > 0 && !stopSendRef.current) {
+        const res = await fetch("/api/phone/send-parallel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: pending }),
+          cache: "no-store",
+        });
+        const json = (await res.json()) as {
+          status: string;
+          message?: string;
+          results?: { id: number; username: string; ok: boolean; message?: string }[];
+        };
+        if (json.status !== "ok") {
+          setFeedback({ tone: "bad", text: json.message || t("error.action") });
+          return;
+        }
+        const results = json.results ?? [];
+        const done = new Set(results.filter((row) => row.ok).map((row) => row.id));
+        pending = pending.filter((id) => !done.has(id));
+        refresh();
+        const failed = results.find((row) => !row.ok);
+        if (failed) {
+          setFeedback({ tone: "bad", text: failed.message || t("error.action") });
+          return;
+        }
+        if (results.length === 0) break;
+        setFeedback({
+          tone: "info",
+          text: t("add.import.sending", { names: results.map((row) => `@${row.username}`).join(", ") }),
+        });
+      }
+      setFeedback({ tone: "info", text: stopSendRef.current ? t("phone.stopParallel") : t("add.import.sent") });
+    } catch {
+      setFeedback({ tone: "bad", text: t("error.network") });
+    } finally {
+      setSending(false);
+      refresh();
+    }
+  }
+
+  async function importFile(file: File) {
+    if (sending) return;
+    try {
+      const next = importListText(await file.text());
+      const imported = buildDrafts(parseBatch(next), template);
+      const valid = imported.filter((draft) => draftProblem(draft) === null);
+      if (valid.length === 0) {
+        setFeedback({ tone: "bad", text: t("add.import.empty") });
+        return;
+      }
+      setBatch(next);
+      setDrafts(imported);
+      setSubmitting(true);
+      const res = await fetch("/api/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaign: campaign.trim() || t("add.campaign"),
+          items: valid.map((draft) => ({ raw: draft.username, message: draft.message })),
+        }),
+        cache: "no-store",
+      });
+      const json = (await res.json()) as {
+        status: string;
+        results?: ({ ok: true; id: number } | { ok: false })[];
+      };
+      setSubmitting(false);
+      if (json.status !== "ok" || !json.results) {
+        setFeedback({ tone: "bad", text: t("add.error") });
+        return;
+      }
+      const ids = json.results.flatMap((row) => (row.ok ? [row.id] : []));
+      setFeedback({ tone: "info", text: t("add.import.loaded", { count: ids.length }) });
+      refresh();
+      await sendImported(ids);
+    } catch {
+      setSubmitting(false);
+      setFeedback({ tone: "bad", text: t("add.import.read") });
+    }
   }
 
   function updateDraft(key: number, message: string) {
@@ -128,7 +221,7 @@ export default function InvitationsPage() {
       const json = (await res.json()) as {
         status: string;
         created?: number;
-        results?: ({ ok: true } | { ok: false; input: string; reason: string })[];
+        results?: ({ ok: true; username?: string; already?: boolean } | { ok: false; input: string; reason: string })[];
       };
       if (json.status !== "ok" || !json.results) {
         setFeedback({ tone: "bad", text: t("add.error") });
@@ -137,9 +230,15 @@ export default function InvitationsPage() {
       const rejected = json.results.flatMap((r) =>
         r.ok ? [] : [`${r.input} : ${t(`add.reject.${r.reason}`)}`],
       );
+      const already = json.results.flatMap((r) => (r.ok && r.already ? [r.username] : []));
       setFeedback({
         tone: rejected.length ? "bad" : "info",
-        text: t("add.result.created", { count: json.created ?? 0 }),
+        text: [
+          t("add.result.created", { count: json.created ?? 0 }),
+          already.length ? t("add.result.already", { names: already.map((name) => `@${name}`).join(", ") }) : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
         rejected: rejected.length ? rejected : undefined,
       });
       setDrafts([]);
@@ -204,15 +303,36 @@ export default function InvitationsPage() {
           </label>
           <p className="text-xs text-muted">{t("add.batch.help")}</p>
 
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={sending} className={BTN_PRIMARY}>
+              {t("add.import")}
+            </button>
+            {sending && (
+              <button type="button" onClick={() => { stopSendRef.current = true; }} className={BTN_GHOST}>
+                {t("phone.stopParallel")}
+              </button>
+            )}
+            <button type="button" onClick={prepare} className={BTN_GHOST}>
+              {t("add.prepare")}
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".txt,.csv,text/plain,text/csv"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void importFile(file);
+              }}
+            />
+          </div>
+
           <label className="block space-y-1.5 text-sm text-muted">
             {t("add.template.label")}
             <textarea value={template} onChange={(e) => setTemplate(e.target.value)} rows={4} className={`${FIELD} text-sm`} />
           </label>
           <p className="text-xs text-muted">{t("add.template.help")}</p>
-
-          <button type="button" onClick={prepare} className={BTN_GHOST}>
-            {t("add.prepare")}
-          </button>
         </div>
 
         <div className="space-y-4">

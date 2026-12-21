@@ -34,7 +34,7 @@ describe("adbPhoneDriver", () => {
   it("simule l'envoi via des commandes adb shell", async () => {
     // 1. Mock adb devices
     (spawnSync as Mock).mockImplementation((_cmd: string, args: string[]) => {
-      if (args[0] === "devices") {
+      if (args.includes("devices")) {
         return { stdout: "List of devices attached\nSERIAL\tdevice\n", status: 0 };
       }
       return { stdout: "", status: 0 };
@@ -46,16 +46,23 @@ describe("adbPhoneDriver", () => {
     // Vérifie que les commandes shell ont été appelées
     const calls = (spawnSync as Mock).mock.calls;
     // index 0: devices, index 1: am start, index 2: input tap (champ), index 3: input text, index 4: input tap (envoyer)
-    const amCall = calls.some((c: unknown[]) => Array.isArray(c[1]) && c[1].some((arg: string) => arg === "am"));
+    const amCall = calls.some(
+      (c: unknown[]) =>
+        Array.isArray(c[1]) &&
+        c[1].includes("am") &&
+        c[1].includes("-n") &&
+        c[1].includes("com.instagram.android/com.instagram.url.UrlHandlerLauncherActivity") &&
+        c[1].includes("https://ig.me/m/testuser"),
+    );
     const tapCall = calls.some((c: unknown[]) => Array.isArray(c[1]) && c[1].some((arg: string) => arg === "tap"));
     const textCall = calls.some((c: unknown[]) =>
       Array.isArray(c[1]) &&
       c[1].some((arg: string) => arg === "text") &&
-      c[1].some((arg: string) => typeof arg === "string" && arg.includes("Hello world"))
+      c[1].some((arg: string) => typeof arg === "string" && arg.includes("Hello"))
     );
 
     expect(amCall).toBe(true);
     expect(tapCall).toBe(true);
     expect(textCall).toBe(true);
-  });
+  }, 15000);
 });

@@ -52,6 +52,27 @@ Une copie de la base avant migration est conservée hors dépôt dans `backups/`
 
 Aucune. Les variables `META_*` de l'ancienne intégration ne sont plus lues. Supprimez-les de `.env.local` : `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_VERSION`, `META_LOGIN_CONFIG_ID`, `META_LOGIN_MODE`, `META_SANDBOX`, `META_TOKEN_ENCRYPTION_KEY`.
 
+## API matching Wayo Ads
+
+Après le matching, Wayo Ads envoie les créateurs ici. La page Téléphone, si elle est ouverte et qu'un téléphone est branché, les envoie automatiquement.
+
+```http
+POST http://127.0.0.1:4000/api/wayo/match
+Content-Type: application/json
+
+{
+  "campaign": "Wayo Ads",
+  "creators": [
+    { "username": "ziko.atif_ne", "detail": "Tes reels" },
+    { "username": "amine.allam49", "message": "Bonjour amine.allam49, une collaboration ?" }
+  ]
+}
+```
+
+`detail` remplit `{{detail}}` dans le modèle. `message` remplace le modèle pour ce créateur. `"send": false` ajoute la file sans lancer l'envoi.
+
+La réponse `202` contient les identifiants. Le suivi se fait avec `GET /api/wayo/match?ids=1,2`.
+
 ## Ce qui n'est pas fait
 
 - **Aucun envoi automatique.** `lib/phone-driver.ts` définit l'interface `PhoneDriver` avec un stub qui renvoie `not_implemented`. L'automatisation de l'application Instagram sur le téléphone (commandes `adb shell input` ou pilotage d'interface) n'est pas implémentée dans ce projet.
